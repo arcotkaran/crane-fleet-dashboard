@@ -1,0 +1,19 @@
+# Runtime output: contains real host names and user names
+logs/
+*.log
+
+# Never commit credentials or saved connections
+*password*
+*.rdp
+*.ppk
+*.pem
+*.key
+.env
+known_hosts
+
+# Local inventory with real addresses
+cranes.local.csv
+
+__pycache__/
+*.pyc
+.claude/

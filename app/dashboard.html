@@ -1,0 +1,703 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crane Health</title>
+<style>
+/* Operations console. Light by default; dark via the header toggle (html[data-theme="dark"]).
+   Status colours carry meaning only; the accent is for headings, selection and focus. */
+:root {
+  color-scheme: light;
+  --bg: #edf2f7; --surface: #ffffff; --surface-2: #f8fafc; --border: #d5dfe9; --border-strong: #b4c4d4;
+  --track: #e2e9f0; --ink: #0f1b2a; --ink-2: #475a6e; --ink-3: #64788c;
+  --accent: #0369a1; --accent-soft: rgba(3, 105, 161, .08); --accent-glow: rgba(3, 105, 161, .22);
+  --grid-line: rgba(3, 105, 161, .045); --glow-1: rgba(3, 105, 161, .07); --header-bg: rgba(255, 255, 255, .88);
+  --selected-bg: #eef6fc; --code-bg: #f3f6f9; --panel-bg: #f8fafc; --shadow: 0 1px 2px rgba(15, 27, 42, .06), 0 4px 16px rgba(15, 27, 42, .05);
+  --good: #0ca30c; --warning: #fab219; --serious: #ec835a; --critical: #d03b3b; --idle: #9aabbc;
+  --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --radius: 10px;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #060a10; --surface: #0c141e; --surface-2: #101b28; --border: #1a2a3b; --border-strong: #24405a;
+  --track: #142334; --ink: #e4eef7; --ink-2: #9db2c6; --ink-3: #6f879d;
+  --accent: #38bdf8; --accent-soft: rgba(56, 189, 248, .12); --accent-glow: rgba(56, 189, 248, .35);
+  --grid-line: rgba(56, 189, 248, .035); --glow-1: rgba(56, 189, 248, .10); --header-bg: rgba(6, 10, 16, .85);
+  --selected-bg: #102236; --code-bg: #04070b; --panel-bg: rgba(6, 10, 16, .45); --shadow: 0 10px 40px rgba(0, 0, 0, .35);
+  --idle: #4f6478;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--ink); min-height: 100vh;
+  font: 14px/1.45 "Segoe UI", system-ui, sans-serif;
+  background:
+    radial-gradient(1400px 700px at 80% -15%, var(--glow-1), transparent 60%),
+    linear-gradient(var(--grid-line) 1px, transparent 1px) 0 0 / 40px 40px,
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px) 0 0 / 40px 40px,
+    var(--bg);
+}
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+code { font-family: var(--mono); }
+
+/* Header: brand, fleet counts, clock, theme */
+header {
+  position: sticky; top: 0; z-index: 5;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px;
+  padding: 12px 32px; background: var(--header-bg); backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--border); box-shadow: 0 1px 0 var(--accent-glow);
+}
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand-mark {
+  width: 30px; height: 30px; border-radius: 50%; flex: none;
+  border: 2px solid var(--accent); box-shadow: 0 0 12px var(--accent-glow), inset 0 0 8px var(--accent-glow);
+  background: radial-gradient(circle, var(--accent) 0 3px, transparent 4px);
+}
+h1 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; }
+.brand-sub { color: var(--ink-3); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.summary { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.tile {
+  display: flex; align-items: baseline; gap: 8px; min-width: 110px; padding: 6px 12px;
+  border: 1px solid var(--border); border-left: 3px solid var(--idle); border-radius: 8px; background: var(--surface);
+}
+.tile.good { border-left-color: var(--good); }
+.tile.warning { border-left-color: var(--warning); }
+.tile.critical { border-left-color: var(--critical); }
+.tile-n { font: 600 20px var(--mono); font-variant-numeric: tabular-nums; }
+.tile-l { color: var(--ink-2); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; }
+.clock { color: var(--ink-2); font: 13px var(--mono); font-variant-numeric: tabular-nums; }
+
+#banner { display: none; padding: 10px 32px; font-weight: 600; background: var(--warning); color: #0b0b0b; }
+#banner.error { background: var(--critical); color: #fff; }
+
+/* Page: fleet across the full width, selected crane's details underneath */
+main { padding: 20px 32px 40px; }
+#groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 20px 24px; }
+h2 {
+  display: flex; align-items: center; gap: 10px; margin: 0 0 10px;
+  color: var(--accent); font-size: 11px; font-weight: 600; letter-spacing: .18em; text-transform: uppercase;
+}
+h2::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--border-strong), transparent); }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+
+/* Crane cards, with a status stripe on the left */
+.crane {
+  display: flex; flex-direction: column; justify-content: flex-start;
+  text-align: left; padding: 12px 14px 12px 16px; cursor: pointer;
+  background: linear-gradient(180deg, var(--surface-2), var(--surface));
+  border: 1px solid var(--border); border-left: 4px solid var(--idle); border-radius: var(--radius);
+  box-shadow: var(--shadow); transition: border-color .15s, box-shadow .15s, transform .15s;
+}
+.crane[data-level="good"] { border-left-color: var(--good); }
+.crane[data-level="warning"] { border-left-color: var(--warning); }
+.crane[data-level="critical"] { border-left-color: var(--critical); }
+.crane[data-level="busy"] { border-left-color: var(--accent); }
+.crane:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+.crane[aria-pressed="true"] { border-color: var(--accent); background: var(--selected-bg); box-shadow: 0 0 0 1px var(--accent), 0 0 20px var(--accent-soft); }
+.crane-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.crane b { font-size: 15px; font-weight: 600; letter-spacing: .06em; }
+.crane small { color: var(--ink-3); font: 11px var(--mono); }
+.crane .slot { display: block; margin-top: 6px; }
+@media (prefers-reduced-motion: reduce) { .crane { transition: none; } .crane:hover { transform: none; } }
+
+/* Status badges */
+.state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); }
+.icon {
+  display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; flex: none;
+  font-size: 10px; font-weight: 700; line-height: 1; color: #fff; background: var(--idle);
+}
+.good .icon { background: var(--good); }
+.warning .icon { background: var(--warning); color: #0b0b0b; }
+.critical .icon { background: var(--critical); }
+:root[data-theme="dark"] .good .icon { box-shadow: 0 0 8px rgba(12, 163, 12, .5); }
+:root[data-theme="dark"] .warning .icon { box-shadow: 0 0 8px rgba(250, 178, 25, .45); }
+:root[data-theme="dark"] .critical .icon { box-shadow: 0 0 8px rgba(208, 59, 59, .55); }
+.busy .icon { background: none; border: 2px solid var(--track); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .busy .icon { animation: none; } }
+
+/* RAM and /opt lines on cards */
+.ram { margin-top: 8px; font: 11px var(--mono); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.ram .bar { height: 3px; margin: 4px 0 0; }
+
+/* Selected crane: full-width area, sections laid out in columns */
+#detailWrap { margin-top: 24px; }
+#detail {
+  position: relative; scroll-margin-top: 90px; padding: 18px 22px 20px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+}
+#detail::before, #detail::after {
+  content: ""; position: absolute; width: 18px; height: 18px; pointer-events: none;
+  border-color: var(--accent); border-style: solid; opacity: .85;
+}
+#detail::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; border-top-left-radius: var(--radius); }
+#detail::after { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; border-bottom-right-radius: var(--radius); }
+.detail-head {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--border);
+}
+.detail-head h3 { display: inline; margin: 0 12px 0 0; font-size: 22px; font-weight: 600; letter-spacing: .08em; }
+.detail-head small { color: var(--ink-3); font: 12px var(--mono); }
+.detail-head > div:last-child { display: flex; align-items: center; gap: 10px; }
+.empty { color: var(--ink-2); padding: 18px 8px; margin: 0; text-align: center; letter-spacing: .04em; }
+.panels { columns: 4 320px; column-gap: 14px; }
+
+section.block {
+  break-inside: avoid; margin: 0 0 14px; padding: 14px 16px;
+  background: var(--panel-bg); border: 1px solid var(--border); border-radius: 8px;
+}
+.block-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+.block-head h4 { margin: 0; color: var(--accent); font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.stat span { display: block; color: var(--ink-3); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+.stat strong { font: 600 20px var(--mono); font-variant-numeric: tabular-nums; }
+
+.meter { margin-bottom: 12px; }
+.meter:last-child { margin-bottom: 0; }
+.meter-label { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.meter-label span { color: var(--ink-2); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; }
+.meter-label strong { font: 600 18px var(--mono); font-variant-numeric: tabular-nums; }
+.meter-note { color: var(--ink-3); font-size: 12px; }
+.bar { height: 6px; background: var(--track); border-radius: 4px; overflow: hidden; margin: 5px 0; }
+.bar i { display: block; height: 100%; border-radius: 4px; background: var(--good); }
+.bar i.warning { background: var(--warning); }
+.bar i.critical { background: var(--critical); }
+:root[data-theme="dark"] .bar i { box-shadow: 0 0 10px rgba(12, 163, 12, .45); }
+:root[data-theme="dark"] .bar i.warning { box-shadow: 0 0 10px rgba(250, 178, 25, .4); }
+:root[data-theme="dark"] .bar i.critical { box-shadow: 0 0 10px rgba(208, 59, 59, .5); }
+
+.service { padding: 8px 0; }
+.service + .service { border-top: 1px dashed var(--border); }
+.service-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.service-row code { font-size: 13px; color: var(--ink); }
+.service-row > code { min-width: 0; overflow-wrap: anywhere; }
+.service-row .state, .block-head .state { flex: none; }
+.name-version { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
+.version { color: var(--ink-3); font: 12px var(--mono); overflow-wrap: anywhere; }
+
+details { margin-top: 6px; font-size: 12px; color: var(--ink-3); }
+summary { cursor: pointer; }
+summary:hover { color: var(--ink-2); }
+pre {
+  font: 11.5px/1.45 var(--mono); color: var(--ink-2); background: var(--code-bg);
+  border: 1px solid var(--border); padding: 10px; border-radius: 6px;
+  white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; max-height: 240px; overflow: auto;
+}
+.error-text { color: var(--ink); font-size: 13px; margin: 0; overflow-wrap: anywhere; }
+.action-result { font-size: 12px; color: var(--ink-2); margin: 8px 0 0; overflow-wrap: anywhere; }
+
+/* Buttons */
+.btn {
+  padding: 6px 14px; border-radius: 6px; cursor: pointer;
+  background: var(--surface); border: 1px solid var(--border-strong); color: var(--ink);
+  font-size: 12px; letter-spacing: .06em; text-transform: uppercase;
+  transition: border-color .15s, background .15s, box-shadow .15s;
+}
+.btn:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 10px var(--accent-soft); }
+.btn:disabled { opacity: .45; cursor: default; }
+.btn.danger { background: var(--critical); border-color: var(--critical); color: #fff; font-weight: 600; }
+.btn.danger:hover:not(:disabled) { background: #b83131; border-color: #b83131; }
+.service-actions { display: flex; gap: 8px; margin-top: 8px; }
+.theme-toggle { padding: 6px 12px; }
+
+/* Confirmation dialog */
+dialog {
+  background: var(--surface); color: var(--ink); border: 1px solid var(--border-strong); border-radius: var(--radius);
+  padding: 22px; max-width: min(440px, calc(100vw - 32px)); box-shadow: 0 0 0 1px var(--accent-soft), 0 20px 60px rgba(0, 0, 0, .35);
+}
+dialog::backdrop { background: rgba(15, 27, 42, .45); backdrop-filter: blur(2px); }
+dialog h3 { margin: 0 0 8px; font-size: 17px; font-weight: 600; letter-spacing: .04em; }
+dialog p { margin: 0 0 18px; color: var(--ink-2); font-size: 13px; }
+.dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* Narrow screens */
+@media (max-width: 900px) {
+  header { padding: 10px 16px; position: static; }
+  .summary { margin-left: 0; order: 3; width: 100%; }
+  .tile { min-width: 0; flex: 1 1 40%; }
+  .crane-top { flex-wrap: wrap; }
+  .clock { display: none; }
+  #banner { padding: 10px 16px; }
+  main { padding: 16px; }
+  #groups { grid-template-columns: minmax(0, 1fr); }
+  #detail { padding: 14px; }
+}
+</style>
+<script>
+  // Apply the saved theme before the page draws, so it never flashes the wrong one.
+  try { if (localStorage.getItem('crane-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) {}
+</script>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <div><h1>Crane Health</h1><div class="brand-sub">Fleet monitor</div></div>
+  </div>
+  <div id="summary" class="summary" aria-live="polite"></div>
+  <div id="clock" class="clock"></div>
+  <button class="btn theme-toggle" id="themeToggle" type="button"></button>
+</header>
+<div id="banner" role="status"></div>
+<main>
+  <div id="groups"></div>
+  <div id="detailWrap"><aside id="detail" aria-live="polite">
+    <p class="empty">Select a crane to run its checks.</p>
+  </aside></div>
+</main>
+<dialog id="confirm">
+  <h3 id="confirmTitle"></h3>
+  <p id="confirmNote"></p>
+  <div class="dialog-buttons">
+    <button class="btn" id="confirmCancel" autofocus>Cancel</button>
+    <button class="btn danger" id="confirmGo"></button>
+  </div>
+</dialog>
+
+<script nomodule>
+// Runs only in Internet Explorer, which cannot run the dashboard below.
+var b = document.getElementById('banner');
+b.innerText = 'Internet Explorer is not supported. Open this address in Chrome or Edge.';
+b.style.display = 'block'; b.style.background = '#d03b3b'; b.style.color = '#fff';
+</script>
+<script>
+const CPU_MEM_WARN = 75, CPU_MEM_CRIT = 90, TOKEN = '__CRANE_TOKEN__';
+const SERVICE_STATES = {
+  running: ['good', '✓', 'Running'],
+  stopped: ['critical', '✕', 'Stopped'],
+  failed: ['critical', '✕', 'Failed'],
+  missing: ['critical', '✕', 'Service not found'],
+  no_permission: ['warning', '!', 'No sudo permission'],
+  unknown: ['warning', '?', 'Unknown'],
+};
+const SSH_ERRORS = {
+  login: 'Login rejected. Check the username and password for this crane.',
+  hostkey: "This crane's SSH host key has changed. Confirm the change is expected before trusting it again.",
+  network: 'Could not reach SSH on this crane.',
+};
+const BUSY = ['busy', '', 'Checking…'];
+const NOT_CHECKED = ['idle', '–', 'Not checked'];
+let cranes = [], selected = null, pending = null, pinging = false;
+const PINGING = ['busy', '', 'Pinging…'];
+const results = {};
+
+const $ = id => document.getElementById(id);
+const esc = v => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const badge = ([cls, icon, label]) => `<span class="state ${cls}"><span class="icon" aria-hidden="true">${icon}</span>${esc(label)}</span>`;
+const level = v => v >= CPU_MEM_CRIT ? 'critical' : v >= CPU_MEM_WARN ? 'warning' : 'good';
+
+function classifyService(output, exitCode) {
+  const text = (output || '').toLowerCase();
+  if (/a password is required|incorrect password|no password was provided|not in the sudoers|not allowed to|a terminal is required/.test(text)) return 'no_permission';
+  if (/unrecognized service|could not be found|not-found|unknown job/.test(text)) return 'missing';
+  const active = text.match(/^\s*active:\s*(.*)$/m);
+  if (active) { // systemd: trust the Active line, log lines below it may say anything
+    // "active (exited)" is how systemd reports init.d services such as gateway once started.
+    if (active[1].startsWith('active (running)') || active[1].startsWith('active (exited)')) return 'running';
+    if (active[1].startsWith('failed')) return 'failed';
+    if (active[1].startsWith('inactive')) return 'stopped';
+    return 'unknown';
+  }
+  if (/not running|stop\/waiting|is stopped|\bdead\b/.test(text)) return 'stopped';
+  if (/start\/running|is running/.test(text)) return 'running';
+  if (exitCode === 0) return 'running';
+  if (exitCode === 3) return 'stopped';
+  return 'unknown';
+}
+const serviceBadge = svc => SERVICE_STATES[classifyService(svc.output, svc.exit_code)];
+
+function overall(c) {
+  const { ping, status } = c;
+  if (ping.received === 0) return ['critical', '✕', 'No ping reply'];
+  if (!status.connected) return ['critical', '✕', 'SSH failed'];
+  const levels = status.services.map(s => serviceBadge(s)[0]);
+  const telemetryLevels = (status.telemetry || []).map(s => serviceBadge(s)[0]);
+  if (levels.includes('critical')) return ['critical', '✕', 'Service down'];
+  if (telemetryLevels.includes('critical')) return ['critical', '✕', 'Telemetry down'];
+  if (levels.includes('warning') || telemetryLevels.includes('warning')) return ['warning', '!', 'Service unclear'];
+  if (level(status.cpu_percent) !== 'good' || level(status.memory.percent) !== 'good') return ['warning', '!', 'High load'];
+  if (status.disk && level(status.disk.percent) !== 'good') return ['warning', '!', 'Disk /opt filling'];
+  if (ping.received < ping.sent) return ['warning', '!', 'Packet loss'];
+  return ['good', '✓', 'Healthy'];
+}
+
+const RANK = { good: 1, warning: 2, critical: 3 };
+
+function cardState(name) {
+  const r = results[name];
+  if (!r) return pinging ? PINGING : NOT_CHECKED;
+  if (r.busy) return BUSY;
+  let base;
+  if (r.error) base = ['warning', '!', 'Check failed'];
+  else if (!r.data && r.sweepPing) base = r.sweepPing.received === 0 ? ['critical', '✕', 'No ping reply'] : ['idle', '…', 'Waiting'];
+  else base = r.data ? overall(r.data) : NOT_CHECKED;
+  // The card shows whichever is worse: the Controller PC or the Vision PC.
+  const vision = visionState(r.vision);
+  return vision && RANK[vision[0]] > (RANK[base[0]] || 0) ? vision : base;
+}
+
+// The two containers that must be up, matched by the start of their name.
+const VIS_EXPECTED = ['inference', 'detector'];
+
+function visionContainers(o) {
+  const ps = (o.ps || []).map(line => { const [name, status] = line.split('|'); return { name, status: status || '' }; });
+  const stats = {};
+  (o.stats || []).forEach(line => { const [name, cpu, usage, percent] = line.split('|'); stats[name] = { cpu, usage, percent }; });
+  return VIS_EXPECTED.map(prefix => {
+    const c = ps.find(p => p.name && p.name.startsWith(prefix));
+    return { prefix, c, s: c ? stats[c.name] : null };
+  });
+}
+
+function visionState(o) {
+  if (!o) return null;
+  if (o.error) return ['warning', '!', 'Vision check failed'];
+  if (!o.connected) return o.error_code === 'nopassword' ? ['warning', '!', 'Vision not set up'] : ['critical', '✕', 'Vision unreachable'];
+  if (o.docker_error) return ['warning', '!', 'Vision unclear'];
+  return visionContainers(o).every(x => x.c && /^up/i.test(x.c.status)) ? ['good', '✓', 'Healthy'] : ['critical', '✕', 'Vision down'];
+}
+
+function visionBlock(crane, r) {
+  if (!crane.vision) return '';
+  const o = r.vision;
+  const head = (state) => `<div class="block-head"><div class="name-version"><h4>Vision</h4><span class="version">${esc(crane.vision)}</span></div>${state ? badge(state) : ''}</div>`;
+  if (!o) return `<section class="block">${head(r.busy ? BUSY : NOT_CHECKED)}</section>`;
+  let body;
+  if (o.error) body = `<p class="error-text">${esc(o.error)}</p>`;
+  else if (!o.connected) {
+    body = `<p class="error-text">${esc(o.error_code === 'nopassword'
+      ? 'No Vision password was entered when the dashboard started. Restart it and type the visionops password.'
+      : SSH_ERRORS[o.error_code] || `SSH failed. Details are in logs\\${crane.name}-vision.txt in the dashboard folder.`)}</p>`;
+  } else if (o.docker_error) {
+    body = `<p class="error-text">Docker did not answer.</p><pre>${esc(o.docker_error.join('\n'))}</pre>`;
+  } else {
+    body = visionContainers(o).map(({ prefix, c, s }) => {
+      const state = !c ? ['critical', '✕', 'Not running']
+        : /^up/i.test(c.status) ? ['good', '✓', 'Running'] : ['critical', '✕', c.status.split(' ')[0] || 'Stopped'];
+      const usage = s ? `CPU ${esc(s.cpu)} · Memory ${esc(s.usage)} (${esc(s.percent)})` : c ? esc(c.status) : 'Container not found';
+      return `<div class="service">
+        <div class="service-row"><code>${esc(c ? c.name : prefix + '…')}</code>${badge(state)}</div>
+        <div class="meter-note">${usage}</div>
+      </div>`;
+    }).join('');
+  }
+  // Restart is offered whenever Docker answered, whatever the containers' state.
+  const locked = r.busy || r.actionBusy;
+  const canRestart = o.connected && !o.docker_error;
+  const last = r.actions && r.actions.vision;
+  return `<section class="block">${head(visionState(o))}${body}
+    ${canRestart ? `<div class="service-actions"><button class="btn" data-service="vision" data-action="restart" ${locked ? 'disabled' : ''}>Restart Vision</button></div>` : ''}
+    ${last ? `<p class="action-result">${esc(last.text)}</p>` : ''}
+    ${last && last.output ? `<details><summary>restart output</summary><pre>${esc(last.output)}</pre></details>` : ''}
+  </section>`;
+}
+
+async function checkVision(name, sweep) {
+  const r = results[name];
+  try { r.vision = await api(`/api/cranes/${encodeURIComponent(name)}/vision${sweep ? '?sweep=1' : ''}`); }
+  catch { r.vision = { error: 'Lost contact with the dashboard service. Is its window still open?' }; }
+}
+
+function renderSummary() {
+  const counts = { good: 0, warning: 0, critical: 0 };
+  cranes.forEach(c => { const cls = cardState(c.name)[0]; if (cls in counts) counts[cls]++; });
+  const pending = cranes.length - counts.good - counts.warning - counts.critical;
+  const tile = (cls, label, n) => `<div class="tile ${cls}"><span class="tile-n">${n}</span><span class="tile-l">${label}</span></div>`;
+  $('summary').innerHTML = tile('good', 'Healthy', counts.good) + tile('warning', 'Attention', counts.warning)
+    + tile('critical', 'Down', counts.critical) + tile('idle', 'Pending', pending);
+}
+
+async function api(path, method) {
+  const response = await fetch(path, { method: method || 'GET', headers: { 'X-Crane-Token': TOKEN }, cache: 'no-store' });
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  return response.json();
+}
+
+// sweep: the opening pass, which already pinged and has a short time limit per crane.
+async function check(name, sweep) {
+  const r = results[name] = results[name] || { actions: {} };
+  if (r.busy || r.actionBusy) return;
+  r.busy = true;
+  render(name);
+  try {
+    const value = await api(`/api/cranes/${encodeURIComponent(name)}/check${sweep ? '?sweep=1' : ''}`);
+    if (value.error) { r.error = value.error; r.data = null; }
+    else {
+      if (!value.ping && r.sweepPing) value.ping = r.sweepPing;
+      r.error = null; r.data = value; r.checkedAt = new Date().toLocaleTimeString();
+    }
+  } catch {
+    r.error = 'Lost contact with the dashboard service. Is its window still open?';
+    r.data = null;
+  }
+  const crane = cranes.find(c => c.name === name);
+  if (crane && crane.vision) { render(name); await checkVision(name, sweep); }
+  r.busy = false;
+  render(name);
+}
+
+function askAction(name, service, action) {
+  pending = { name, service, action };
+  const live = 'This changes a live crane. Make sure it is safe to do this now.';
+  if (service === 'telemetry') {
+    $('confirmTitle').textContent = `Restart Telemetry on ${name}?`;
+    $('confirmGo').textContent = 'Restart Telemetry';
+    $('confirmNote').textContent = `This stops and restarts gateway, tsdb and tsapi, and can take several minutes. ${live}`;
+  } else if (service === 'vision') {
+    $('confirmTitle').textContent = `Restart Vision on ${name}?`;
+    $('confirmGo').textContent = 'Restart Vision';
+    $('confirmNote').textContent = `This runs docker-compose down and then docker-compose up -d in ~/vision, which stops and restarts both containers. ${live}`;
+  } else {
+    const verb = action === 'start' ? 'Start' : 'Stop';
+    $('confirmTitle').textContent = `${verb} ${service} on ${name}?`;
+    $('confirmGo').textContent = `${verb} ${service}`;
+    $('confirmNote').textContent = live;
+  }
+  $('confirm').showModal();
+}
+
+async function runAction() {
+  const { name, service, action } = pending;
+  pending = null;
+  $('confirm').close();
+  const r = results[name];
+  r.actionBusy = true;
+  const group = { telemetry: 'Telemetry', vision: 'Vision' }[service];
+  const logName = service === 'vision' ? `${name}-vision` : name;
+  r.actions[service] = { text: group ? `Restarting ${group}. This can take a few minutes…` : `Running ${action}…` };
+  render(name);
+  let text;
+  try {
+    const v = await api(`/api/cranes/${encodeURIComponent(name)}/${service}/${action}`, 'POST');
+    text = v.ok ? (group ? `${group} restart finished successfully.` : `${action} finished successfully.`)
+      : v.error
+      || (v.error_code === 'nopassword' ? 'No Vision password was entered when the dashboard started. Restart it and type the visionops password.' : SSH_ERRORS[v.error_code])
+      || (group && v.exit_code !== undefined ? `${group} restart stopped partway (exit code ${v.exit_code}). ${group === 'Telemetry' ? 'Some Telemetry services' : 'The containers'} may be down. See the output below.`
+        : v.exit_code !== undefined ? `${action} failed with exit code ${v.exit_code}.` : `${action} failed. Details are in logs\\${logName}.txt.`);
+    r.actions[service] = { text, output: v.output };
+  } catch {
+    r.actions[service] = { text: 'Lost contact with the dashboard service. Check the crane before trying again.' };
+  }
+  r.actionBusy = false;
+  await check(name);
+}
+
+function pingBlock(c) {
+  const p = c.ping, loss = Math.round(100 * (p.sent - p.received) / p.sent);
+  const state = p.received === 0 ? ['critical', '✕', 'No reply']
+    : loss ? ['warning', '!', 'Packet loss'] : ['good', '✓', 'Reachable'];
+  const body = p.received === 0
+    ? `<p class="error-text">No reply to ${p.sent} ping requests.</p>`
+    : `<div class="stats">
+         <div class="stat"><span>Average</span><strong>${p.avg_ms ?? '–'} ms</strong></div>
+         <div class="stat"><span>Replies</span><strong>${p.received} / ${p.sent}</strong></div>
+         <div class="stat"><span>Loss</span><strong>${loss}%</strong></div>
+       </div>`;
+  return `<section class="block"><div class="block-head"><h4>Ping</h4>${badge(state)}</div>${body}</section>`;
+}
+
+function meter(label, percent, note) {
+  const lvl = level(percent);
+  const text = { good: 'Normal', warning: 'High', critical: 'Very high' }[lvl];
+  return `<div class="meter">
+    <div class="meter-label"><span>${esc(label)}</span><strong>${percent.toFixed(1)}%</strong></div>
+    <div class="bar" role="img" aria-label="${esc(label)} ${percent}%"><i class="${lvl}" style="width:${Math.min(percent, 100)}%"></i></div>
+    <div class="meter-note">${text}${note ? ' · ' + esc(note) : ''}</div>
+  </div>`;
+}
+
+function statusBlocks(c) {
+  const s = c.status;
+  if (!s.connected) {
+    const message = s.skipped ? 'Not checked over SSH because the crane did not answer ping. Click Refresh to try anyway.'
+      : SSH_ERRORS[s.error_code] || `SSH failed. Details are in logs\\${c.name}.txt in the dashboard folder.`;
+    const state = s.skipped ? ['idle', '–', 'Skipped'] : ['critical', '✕', 'SSH failed'];
+    return `<section class="block"><div class="block-head"><h4>CPU, memory and applications</h4>${badge(state)}</div>
+            <p class="error-text">${esc(message)}</p></section>`;
+  }
+  const mem = s.memory, r = results[c.name], locked = r.busy || r.actionBusy;
+  const services = s.services.map(svc => {
+    const state = classifyService(svc.output, svc.exit_code);
+    // A service that is not running may be hung, so it offers both buttons.
+    const verbs = state === 'running' ? ['stop']
+      : state === 'stopped' || state === 'failed' || state === 'unknown' ? ['start', 'stop'] : [];
+    const buttons = verbs.map(v => `<button class="btn" data-service="${esc(svc.name)}" data-action="${v}" ${locked ? 'disabled' : ''}>${v === 'start' ? 'Start' : 'Stop'}</button>`).join('');
+    const last = r.actions[svc.name];
+    const versionKey = { plcd: 'plcd', daqd: 'daqd' }[svc.name];
+    return `<div class="service">
+      <div class="service-row"><div class="name-version"><code>${esc(svc.name)}</code>${versionKey ? versionLabel(s, versionKey) : ''}</div>${badge(serviceBadge(svc))}</div>
+      ${buttons ? `<div class="service-actions">${buttons}</div>` : ''}
+      ${last ? `<p class="action-result">${esc(last.text)}</p>` : ''}
+      ${last && last.output ? `<details><summary>command output</summary><pre>${esc(last.output)}</pre></details>` : ''}
+      <details><summary>service status output</summary><pre>${esc(svc.output)}</pre></details>
+    </div>`;
+  }).join('');
+  const disk = s.disk;
+  return `<section class="block"><div class="block-head"><h4>CPU, memory and disk</h4></div>
+      ${meter('CPU', s.cpu_percent)}
+      ${meter('Memory', mem.percent, `${(mem.used_mb / 1024).toFixed(1)} of ${(mem.total_mb / 1024).toFixed(1)} GB used`)}
+      ${disk ? meter('Disk /opt', disk.percent, `${(disk.used_mb / 1024).toFixed(1)} of ${(disk.total_mb / 1024).toFixed(1)} GB used`) : '<div class="meter-note">Disk /opt: no reading</div>'}
+    </section>
+    <section class="block"><div class="block-head"><h4>Applications</h4></div>${services}</section>
+    ${telemetryBlock(s, r, locked)}`;
+}
+
+function versionLabel(s, key) {
+  if (!s.versions) return '';
+  return `<span class="version">${s.versions[key] ? 'Version ' + esc(s.versions[key]) : 'Version not found'}</span>`;
+}
+
+function telemetryBlock(s, r, locked) {
+  if (!s.telemetry || !s.telemetry.length) return '';
+  const rows = s.telemetry.map(svc => `<div class="service">
+      <div class="service-row"><code>${esc(svc.name)}</code>${badge(serviceBadge(svc))}</div>
+      <details><summary>service status output</summary><pre>${esc(svc.output)}</pre></details>
+    </div>`).join('');
+  // A restart cannot work if a service does not exist or sudo is refused.
+  const canRestart = s.telemetry.every(svc => !['missing', 'no_permission'].includes(classifyService(svc.output, svc.exit_code)));
+  const last = r.actions.telemetry;
+  return `<section class="block"><div class="block-head"><div class="name-version"><h4>Telemetry</h4>${versionLabel(s, 'telemetry')}</div></div>${rows}
+    ${canRestart ? `<div class="service-actions"><button class="btn" data-service="telemetry" data-action="restart" ${locked ? 'disabled' : ''}>Restart Telemetry</button></div>` : ''}
+    ${last ? `<p class="action-result">${esc(last.text)}</p>` : ''}
+    ${last && last.output ? `<details><summary>restart output</summary><pre>${esc(last.output)}</pre></details>` : ''}
+  </section>`;
+}
+
+function renderDetail() {
+  const crane = selected && cranes.find(x => x.name === selected);
+  if (!crane) return;
+  const r = results[selected] || { actions: {} };
+  const locked = r.busy || r.actionBusy;
+  // Keep the last results on screen, marked as updating, during a refresh.
+  const body = r.data ? pingBlock({ ...crane, ...r.data }) + statusBlocks({ ...crane, ...r.data })
+    : r.error ? `<section class="block"><p class="error-text">${esc(r.error)}</p></section>`
+    : `<section class="block"><div class="block-head"><h4>Running checks</h4>${badge(BUSY)}</div></section>`;
+  const open = [...$('detail').querySelectorAll('details')].map(d => d.open);
+  $('detail').innerHTML = `<div class="detail-head">
+      <div><h3>${esc(crane.name)}</h3><small>Controller ${esc(crane.host)}${crane.vision ? ' · Vision ' + esc(crane.vision) : ''}</small></div>
+      <div>${badge(cardState(crane.name))}<button class="btn" id="refresh" ${locked ? 'disabled' : ''}>Refresh</button></div>
+    </div><div class="panels">${body}${visionBlock(crane, r)}</div>`;
+  $('refresh').onclick = () => check(crane.name);
+  $('detail').querySelectorAll('[data-action]').forEach(b => { b.onclick = () => askAction(crane.name, b.dataset.service, b.dataset.action); });
+  $('detail').querySelectorAll('details').forEach((d, i) => { if (open[i]) d.open = true; });
+}
+
+function ramLine(name) {
+  const r = results[name];
+  const s = r && r.data && r.data.status.connected ? r.data.status : null;
+  if (!s) return '';
+  const line = (label, m) => m ? `<div class="ram">${label} ${(m.used_mb / 1024).toFixed(1)} / ${(m.total_mb / 1024).toFixed(1)} GB · ${Math.round(m.percent)}%
+    <div class="bar"><i class="${level(m.percent)}" style="width:${Math.min(m.percent, 100)}%"></i></div></div>` : '';
+  return line('RAM', s.memory) + line('/opt', s.disk);
+}
+
+function render(name) {
+  const el = document.querySelector(`.crane[data-name="${CSS.escape(name)}"] .slot`);
+  if (el) {
+    const state = cardState(name);
+    el.innerHTML = badge(state) + ramLine(name);
+    el.closest('.crane').dataset.level = state[0];
+  }
+  if (name === selected) renderDetail();
+  renderSummary();
+}
+
+function renderGroups() {
+  const groups = [...new Set(cranes.map(c => c.group))];
+  $('groups').innerHTML = groups.map(group => `<div class="group"><h2>${esc(group)}</h2><div class="grid">
+    ${cranes.filter(c => c.group === group).map(c => `
+      <button class="crane" data-name="${esc(c.name)}" aria-pressed="false">
+        <span class="crane-top"><b>${esc(c.name)}</b><small>${esc(c.host)}</small></span><span class="slot">${badge(NOT_CHECKED)}</span>
+      </button>`).join('')}
+  </div></div>`).join('');
+  document.querySelectorAll('.crane').forEach(el => {
+    el.onclick = () => {
+      selected = el.dataset.name;
+      document.querySelectorAll('.crane').forEach(b => b.setAttribute('aria-pressed', b.dataset.name === selected));
+      renderDetail();
+      // The details sit under the fleet: bring them into view if they are off screen.
+      const top = $('detail').getBoundingClientRect().top;
+      if (top > innerHeight - 160) $('detail').scrollIntoView({ block: 'start' });
+      check(selected);
+    };
+  });
+}
+
+function setBanner(text, isError) {
+  const el = $('banner');
+  el.textContent = text || '';
+  el.className = isError ? 'error' : '';
+  el.style.display = text ? 'block' : 'none';
+}
+
+(function themeToggle() {
+  const button = $('themeToggle');
+  const show = () => {
+    const dark = document.documentElement.dataset.theme === 'dark';
+    button.textContent = dark ? 'Light theme' : 'Dark theme';
+  };
+  button.onclick = () => {
+    const dark = document.documentElement.dataset.theme !== 'dark';
+    if (dark) document.documentElement.dataset.theme = 'dark';
+    else delete document.documentElement.dataset.theme;
+    try { localStorage.setItem('crane-theme', dark ? 'dark' : 'light'); } catch (e) { /* not saved; still switches */ }
+    show();
+  };
+  show();
+})();
+
+(function clock() {
+  const tick = () => { $('clock').textContent = new Date().toLocaleString(undefined, { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' }); };
+  tick();
+  setInterval(tick, 1000);
+})();
+
+$('confirmCancel').onclick = () => { pending = null; $('confirm').close(); };
+$('confirmGo').onclick = runAction;
+
+(async function init() {
+  try {
+    cranes = await api('/api/cranes');
+  } catch {
+    setBanner('This page needs the dashboard service. Run start-dashboard.bat and use the address it opens.', true);
+    return;
+  }
+  renderGroups();
+  renderSummary();
+  // 1. Ping every crane at once, which takes a few seconds.
+  let pings = null;
+  pinging = true;
+  cranes.forEach(c => render(c.name));
+  try { pings = await api('/api/ping-all'); } catch { /* fall back to full checks below */ }
+  pinging = false;
+  cranes.forEach(c => render(c.name));
+  if (pings) for (const c of cranes) {
+    const p = pings[c.name];
+    if (!p) continue;
+    const r = results[c.name] = results[c.name] || { actions: {} };
+    r.sweepPing = p;
+    // No ping reply: skip SSH, which would only wait until it times out.
+    if (p.received === 0 && !r.data && !r.busy) r.data = { ping: p, status: { connected: false, skipped: true } };
+    render(c.name);
+  }
+  // 2. SSH checks one at a time (the service handles one request at a time,
+  //    so a click during this sweep goes next), each with a short time limit.
+  for (const c of cranes) {
+    const r = results[c.name];
+    if (r && r.data) {
+      // Controller skipped (no ping reply) or already checked by a click: the Vision PC is separate, so still check it.
+      if (c.vision && !r.vision && !r.busy) {
+        r.busy = true; render(c.name);
+        await checkVision(c.name, true);
+        r.busy = false; render(c.name);
+      }
+      continue;
+    }
+    await check(c.name, !!(r && r.sweepPing));
+  }
+})();
+</script>
+</body>
+</html>
